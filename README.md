@@ -25,6 +25,12 @@
 │   ├── docker-compose.yml
 │   └── .env.example
 ├── prueba-3/            # nginx + CI/CD
+│   ├── index.html       # Página por defecto de nginx
+│   ├── Dockerfile
+│   ├── docker-compose.yml
+│   └── deploy.sh        # Deploy con healthcheck y rollback
+├── .github/workflows/
+│   └── prueba-3.yml     # Pipeline de la prueba 3
 └── prueba-tecnica.pdf   # Enunciado
 ```
 
@@ -38,6 +44,7 @@ Probado en macOS 26 (Apple Silicon, arm64). Las imágenes no dependen de la arqu
 | kind | 0.33.0 | Prueba 2 (desafío) |
 | kubectl | 1.32 | Prueba 2 (desafío) |
 | openssl | cualquiera | Generar secretos locales |
+| actionlint | 1.7.12 | Prueba 3 (validar el workflow) |
 
 ## Prueba 1 — Diagrama de red
 
@@ -262,25 +269,146 @@ k8s/
 
 ## Prueba 3 — CI/CD con nginx
 
+nginx (`nginx-unprivileged`, sin root, puerto 8080) sirve el [`index.html`](prueba-3/index.html) por defecto, copiado tal cual de la imagen oficial. El pipeline está en [`.github/workflows/prueba-3.yml`](.github/workflows/prueba-3.yml), porque GitHub solo lee workflows desde la raíz del repo. El deploy lo hace [`prueba-3/deploy.sh`](prueba-3/deploy.sh).
+
+> **Importante:** el deploy corre sobre el Docker del propio runner de GitHub. **Los contenedores terminan con el job: no hay un servicio permanente.** Lo que persiste entre corridas es el estado de cada ambiente, guardado como tags puntero en GHCR. Más abajo se explica por qué, y cómo se llevaría a una VM sin cambiar `deploy.sh`.
+
 ### Pipeline
 
-_Pendiente._
+```
+push a main que toca prueba-3/ o el workflow
+  └─ build ─► ¿existe sha-<src>? sí: no se reconstruye │ no: buildx amd64+arm64 ─► push sha-<src>
+      └─ deploy (staging) ─► levanta la versión vigente ─► deploy.sh ─► healthcheck
+           ├─ OK    ─► puntero "staging" ─► marca staging-ok-<digest>
+           └─ falla ─► rollback a la vigente ─► job en rojo, el puntero no se mueve
+
+push de un tag vX.Y.Z
+  └─ promote ─► exige sha-<src> y staging-ok-<digest> ─► tag vX.Y.Z sobre el mismo digest (sin rebuild)
+      └─ deploy (production) ─► igual que staging ─► puntero "production"
+
+workflow_dispatch (ambiente, versión)
+  └─ select ─► valida la versión (production: solo vX.Y.Z) ─► deploy (ambiente elegido)
+```
+
+- **`<src>` es el último commit que modificó `prueba-3/`.** Si un push solo cambia el workflow, `<src>` es el mismo y la imagen ya existe: no se reconstruye ni se vuelve a publicar, así los tags `sha-*` son inmutables. Los jobs que calculan `<src>` hacen checkout con historial completo (`fetch-depth: 0`).
+- **El filtro `paths` no se evalúa en push de tags**, así que un tag siempre dispara el workflow, aunque el commit no haya tocado `prueba-3/`. La promoción usa el `<src>` del commit etiquetado.
+- **`deploy.sh <ambiente> <imagen>`:**
+  1. anota qué imagen corre en ese momento;
+  2. levanta la nueva con `docker compose up --wait`, que espera al healthcheck;
+  3. si falla, vuelve a la anterior y termina con error.
+
+  En el primer deploy de un ambiente no hay anterior: baja el contenedor roto y termina con `Primer deploy fallido: no hay versión anterior a la cual volver`.
+- **Permisos y seguridad:**
+  - `GITHUB_TOKEN` queda en `contents: read` a nivel workflow, y cada job declara `packages: write` o `read` según lo que necesita;
+  - los inputs de `workflow_dispatch` llegan al script como variables de entorno, nunca interpolados con `${{ }}`;
+  - las actions están fijadas por SHA, con la versión en un comentario.
+- **Concurrencia.** El grupo es `deploy-<ambiente>`, sin `cancel-in-progress`, para que nunca se corte un deploy a la mitad. Según la [documentación de GitHub](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs), por defecto hay como máximo una corrida en curso y **una sola pendiente** por grupo: si llega otra, la pendiente se cancela y la reemplaza la nueva.
+  - **En production:** si se pushean `v1.1.0` y `v1.2.0` mientras `v1.0.0` se está desplegando, `v1.1.0` se cancela y nunca llega a production; queda `v1.2.0`. Lo mismo pasa con un rollback manual pendiente si después llega un tag.
+  - Es aceptable porque gana el último pedido, pero hay que mirar qué corridas quedaron canceladas.
+  - GitHub ya ofrece `concurrency.queue: max`, que encola hasta 100 corridas sin saltear ninguna, pero actionlint 1.7.12 todavía no lo reconoce. Lo dejé con el comportamiento por defecto.
 
 ### Cómo replicar el entorno
 
-_Pendiente._
+**En GitHub:**
+
+1. Hacer fork del repositorio. **En un fork, Actions viene desactivado:** hay que habilitarlo en la pestaña *Actions*. No hace falta configurar secretos: el workflow usa `GITHUB_TOKEN` para GHCR.
+2. *(Opcional)* En *Settings → Environments*, crear `production` con *Required reviewers*, para que cada deploy a production espere una aprobación manual. Es configuración del repo, no del código.
+3. Modificar `prueba-3/index.html` y pushear a `main`: corre el build y el deploy a staging.
+4. **Esperar a que el deploy a staging termine bien** y recién entonces crear el tag. Si el tag llega antes, la promoción falla porque todavía no existe `staging-ok-<digest>`; en ese caso hay que borrar el tag y volver a pushearlo.
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+5. Rollback manual: *Actions → prueba-3 (nginx) → Run workflow*, eligiendo el ambiente y la versión: `vX.Y.Z`, o `sha-<12 caracteres>` solo para staging.
+
+La imagen queda en `ghcr.io/<owner>/craftech-nginx`. En una cuenta personal, GHCR crea el paquete como privado; el workflow lo usa con su token igual.
+
+**En local** (la misma lógica de deploy, sin GitHub):
+
+```bash
+docker build -t craftech-nginx:v1 prueba-3
+prueba-3/deploy.sh staging craftech-nginx:v1      # http://localhost:8082
+prueba-3/deploy.sh production craftech-nginx:v1   # http://localhost:8083
+docker rm -f craftech-staging-web-1 craftech-production-web-1   # limpiar
+```
+
+**En una VM** (documentado, no ejecutado). El mismo `deploy.sh` funciona contra un Docker remoto por SSH:
+
+```bash
+export DOCKER_HOST=ssh://deploy@<vm>          # usuario del grupo docker, sin sudo
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <usuario> --password-stdin
+prueba-3/deploy.sh production ghcr.io/<owner>/craftech-nginx:v1.0.0
+```
+
+En el workflow se reemplazaría el paso "Levantar la versión vigente", que no hace falta porque la VM conserva el contenedor anterior, por cargar la clave SSH (un secret del environment) y fijar el `known_hosts` de la VM.
 
 ### Justificación de herramientas y plataforma
 
-_Pendiente._
+- **GitHub Actions:** el repo ya vive en GitHub y no hace falta otra cuenta ni otro servicio. Tiene environments, concurrencia y `GITHUB_TOKEN` con permisos por job.
+- **GHCR:** usa la misma identidad que el repo y se autentica con `GITHUB_TOKEN`, sin secretos extra. Permite retaguear una imagen sin bajarla (`buildx imagetools create`), que es lo que hace posible promover sin rebuild.
+- **Docker Compose como plataforma:** es la misma herramienta de la prueba 2. Para un nginx sin estado, Swarm o Kubernetes agregarían complejidad sin cambiar nada de lo que se evalúa: ambientes, versionado y rollback.
+- **Deploy efímero en el runner, con el estado en el registro:**
+
+| | VM propia por SSH | Efímero en el runner (elegido) | Runner self-hosted en un equipo personal |
+|---|---|---|---|
+| Seguridad | Clave SSH en GitHub y el puerto 22 abierto a los rangos de los runners | Solo `GITHUB_TOKEN` | Un repo público ejecutaría código de PRs de terceros en ese equipo |
+| Costo | VM paga | Gratis en un repo público | Gratis, con el equipo encendido |
+| Replicable para quien evalúa | Necesita su propia VM y secretos | Fork, habilitar Actions y push | Necesita registrar su propio runner |
+| Lo que se pierde | — | No hay servicio permanente | — |
+
+  Elegí el efímero porque cualquiera puede reproducirlo sin infraestructura ni secretos, y porque el flujo (estado vigente, deploy, healthcheck, rollback, puntero) es el mismo que con una VM.
+- **buildx + QEMU para amd64 y arm64:** el Dockerfile no tiene `RUN`, así que la emulación casi no trabaja. La caché de capas usa el backend de GitHub Actions (`type=gha`).
 
 ### Desafío: ambientes, versionado y rollback
 
-_Pendiente._
+1. **Ambientes diferenciados.** Un push a `main` despliega a staging y un tag `vX.Y.Z` a production. Cada ambiente es un proyecto de Compose distinto (`craftech-staging` en el puerto 8082, `craftech-production` en el 8083), con su propio contenedor y su propio environment de GitHub.
+2. **Versionado de imágenes.**
+   - `sha-<src>` (12 caracteres del commit) es único por contenido e inmutable.
+   - `vX.Y.Z` es el mismo digest que pasó por staging, retagueado sin reconstruir.
+   - `staging` y `production` son punteros a lo que está desplegado.
+   - `staging-ok-<digest>` registra que esa imagen pasó por staging; la promoción lo exige.
+   - **No se publica `latest`.**
+3. **Rollback.**
+   - **Automático:** si la imagen nueva no pasa el healthcheck, `deploy.sh` vuelve a la anterior y el job falla sin mover el puntero.
+   - **Manual:** `workflow_dispatch` con el ambiente y la versión; production solo acepta `vX.Y.Z`.
+   - **Primer deploy fallido:** no hay a dónde volver, así que el job falla con un mensaje explícito.
+
+### Verificación realizada
+
+- `actionlint` 1.7.12 sin errores, incluido shellcheck sobre los scripts del workflow. `shellcheck` también pasa sobre `deploy.sh`.
+- Simulación local con `deploy.sh`:
+
+| Caso | Resultado |
+|---|---|
+| Primer deploy de staging con una imagen rota (nginx sin index) | Error "Primer deploy fallido…", exit 1, sin contenedor |
+| Deploy de v1 a staging y a production | Exit 0, dos contenedores independientes (8082 y 8083) |
+| v2 a staging (index modificado) | Staging muestra v2 y production sigue en v1 |
+| Imagen rota a staging | Rollback automático a v2, exit 1 |
+| Rollback manual de staging a v1 | Exit 0 |
+| Repetir el mismo deploy | Exit 0, sin cambios |
+| Ambiente inválido | Exit 2 con el uso correcto |
 
 ### Pruebas pendientes en GitHub
 
-_Pendiente._
+No se pueden comprobar en local. Hay que verificarlas después del push:
+
+- [ ] Push a `main` que cambia `index.html`:
+  - corre el build multi-arch (el manifiesto en GHCR tiene `linux/amd64` y `linux/arm64`);
+  - se despliega a staging;
+  - se crean `staging` y `staging-ok-<digest>`.
+- [ ] Push a `main` que solo cambia el workflow: el build detecta que `sha-<src>` existe y no reconstruye.
+- [ ] Push a `main` que no toca `prueba-3/` ni el workflow: no corre.
+- [ ] Tag `v1.0.0` después de staging:
+  - la promoción reusa el mismo digest (comparar con `sha-<src>`);
+  - se despliega a production y se crea el puntero `production`.
+- [ ] Tag creado antes de que termine staging, o con un nombre inválido (`v1`): falla con un mensaje claro.
+- [ ] `workflow_dispatch` a production con `sha-…`: lo rechaza. Con `v1.0.0`: despliega.
+- [ ] Imagen que no pasa el healthcheck (por ejemplo, un commit que borre el index en el Dockerfile y después se revierta): hay rollback, el job queda en rojo y el puntero no se mueve.
+- [ ] Concurrencia: dos `workflow_dispatch` seguidos al mismo ambiente; el segundo queda pendiente y no corta al primero.
+- [ ] GHCR: el paquete se crea en el primer push y queda vinculado al repo.
+- [ ] *(Si se configuró)* La aprobación manual de production frena el job hasta aprobarlo.
 
 ## Uso de IA
 
@@ -363,4 +491,39 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
 
 ### Prueba 3
 
-_Pendiente._
+- **Prompts:** propuse GitHub Actions + GHCR + Compose, con staging en `main`, production por tag promoviendo la misma imagen, tags por SHA y versión, rollback automático y manual, permisos mínimos y concurrencia por ambiente. Pedí comparar dónde desplegar (VM por SSH, efímero en el runner, runner self-hosted) y tener en cuenta que `paths` no aplica a tags, que GHCR exige minúsculas y que hay que soportar arm64 y amd64. Al aprobar el plan agregué ajustes:
+  - no pisar `sha-<src>` cuando solo cambia el workflow;
+  - contemplar el primer deploy sin versión anterior y probarlo;
+  - revisar cómo funciona realmente la concurrencia y qué implica para production;
+  - en `workflow_dispatch`, aceptar solo versiones `v*` para production y pasar los inputs como variables de entorno;
+  - checkout con historial completo;
+  - nombrar el compose igual que en la prueba 2;
+  - decir sin vueltas que no hay un servicio permanente, mostrar cómo sería con una VM y aclarar los pasos del fork y del tag.
+- **Qué hizo la IA:**
+  - comparó las opciones de deploy;
+  - escribió el Dockerfile, el compose, `deploy.sh` y el workflow;
+  - consultó la documentación de concurrencia y las versiones de las actions;
+  - validó con actionlint y shellcheck;
+  - simuló en local deploys, una imagen rota, el rollback y el primer deploy fallido;
+  - redactó esta sección.
+- **Qué revisé y decidí yo:**
+  - deploy efímero con punteros en el registro;
+  - exigir `staging-ok` para promover a production;
+  - documentar la aprobación manual de production en lugar de configurarla;
+  - mantener la concurrencia por defecto, documentada, en lugar de `queue: max`;
+  - los 7 ajustes de la lista anterior.
+- **Conceptos aplicados:**
+  - Build once, promote many: production recibe el mismo digest que se probó, sin reconstruir.
+  - Tags inmutables por contenido, más punteros móviles para el estado de cada ambiente.
+  - El registro como fuente de verdad cuando el entorno de ejecución es efímero.
+  - Deploy condicionado al healthcheck, con rollback automático.
+  - Mínimo privilegio en `GITHUB_TOKEN` y actions fijadas por SHA (cadena de suministro).
+  - Prevención de inyección en scripts: inputs como variables de entorno.
+  - Grupos de concurrencia para serializar deploys por ambiente.
+  - Builds multi-arquitectura con buildx.
+- **Correcciones:**
+  - En el plan, la IA describió que la concurrencia "encola" los deploys. Corregí que GitHub conserva una sola corrida pendiente y cancela la anterior, y la documentación lo confirmó.
+  - Señalé el problema de pisar `sha-<src>` cuando solo cambia el workflow y el caso del primer deploy sin versión anterior.
+  - Al verificar:
+    - el `run` por defecto de GitHub no tiene `pipefail`, y un fallo antes de `| jq` pasaba desapercibido: se agregó `shell: bash`;
+    - shellcheck encontró en `prueba-2/k8s/up.sh` una condición de carrera con `grep -q` bajo `pipefail`, corregida en un commit aparte.
