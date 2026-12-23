@@ -499,6 +499,9 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
   - no actualizar Django;
   - usar el nodo 1.34.11 cuando no había imagen 1.33 para kind 0.33, sin tocar mi kubectl;
   - frenar una segunda sesión de Claude Code que corría comandos de compose sobre el mismo repo e interfería con las pruebas.
+  - probé a mano en el navegador:
+    - en compose: registro, login y logout, y volví a entrar con el mismo usuario después de recrear el backend con `docker compose up -d --force-recreate backend`;
+    - en kind: registro y login.
 - **Conceptos aplicados:**
   - Configuración por entorno (12-factor): la misma imagen en todos los ambientes.
   - Imágenes multi-stage y mínimo privilegio: sin root, sin capabilities, sin compilador en runtime.
