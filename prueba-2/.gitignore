@@ -1,0 +1,4 @@
+.env
+k8s/.kubeconfig
+k8s/app/.secrets/
+k8s/.build/

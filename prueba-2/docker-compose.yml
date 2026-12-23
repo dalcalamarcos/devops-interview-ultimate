@@ -1,0 +1,81 @@
+name: craftech-prueba-2
+
+x-backend-env: &backend-env
+  DEBUG: "0"
+  SECRET_KEY: ${SECRET_KEY:?definir SECRET_KEY en .env}
+  DJANGO_ALLOWED_HOSTS: localhost 127.0.0.1
+  SQL_ENGINE: django.db.backends.postgresql
+  SQL_DATABASE: ${POSTGRES_DB:?definir POSTGRES_DB en .env}
+  SQL_USER: ${POSTGRES_USER:?definir POSTGRES_USER en .env}
+  SQL_PASSWORD: ${POSTGRES_PASSWORD:?definir POSTGRES_PASSWORD en .env}
+  SQL_HOST: db
+  SQL_PORT: "5432"
+
+services:
+  db:
+    image: postgres:17.12-alpine3.25
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    # Misma imagen que construye el servicio backend.
+    image: craftech/backend:local
+    pull_policy: never
+    command:
+      - sh
+      - -c
+      - python manage.py migrate --noinput && if [ "$$LOAD_FIXTURES" = "1" ]; then python manage.py loaddata initial_data.json; fi
+    environment:
+      <<: *backend-env
+      LOAD_FIXTURES: ${LOAD_FIXTURES:-0}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    build: ./backend
+    image: craftech/backend:local
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    image: craftech/frontend:local
+    ports:
+      - "${FRONTEND_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+        # nginx resuelve "backend" solo al arrancar: si el backend se recrea, hay que reiniciar nginx.
+        restart: true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
