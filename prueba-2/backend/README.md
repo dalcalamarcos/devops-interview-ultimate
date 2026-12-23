@@ -7,13 +7,13 @@ Simple api built with Python / Django Rest / JWT Auth. The authentication flow i
 
 ## ✨ Quick Start in `Docker`
 
-> Start the app in Docker
+> Start the app in Docker (from `prueba-2/`, together with the frontend and the database; see the root README)
 
 ```bash
-$ docker-compose up --build  
+$ docker compose up --build
 ```
 
-The API server will start using the PORT `8000`.
+The API is served behind the frontend's nginx at `http://localhost:8080/api/`.
 
 
 <br />

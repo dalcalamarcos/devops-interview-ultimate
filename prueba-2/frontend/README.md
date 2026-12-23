@@ -3,10 +3,10 @@
 > Start the app in Docker
 
 ```bash
-$ docker-compose up --build 
+$ docker compose up --build
 ```
 
-The React UI starts on port `3000` and expects an API server on port `8000` (saved in configuration).
+Run it from `prueba-2/` (see the root README). The React UI is served by nginx on port `8080`, which also proxies `/api/` to the backend.
 
 <br />
 
@@ -16,7 +16,7 @@ The React UI starts on port `3000` and expects an API server on port `8000` (sav
 ```javascript
 const config = {
     ...
-    API_SERVER: 'http://localhost:8000/api/'  // <-- The magic line
+    API_SERVER: '/api/'  // <-- Relative: same origin as the UI
 };
 ```
 
