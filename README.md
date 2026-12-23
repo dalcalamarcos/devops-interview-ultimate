@@ -331,7 +331,8 @@ La imagen queda en `ghcr.io/<owner>/craftech-nginx`. En una cuenta personal, GHC
 docker build -t craftech-nginx:v1 prueba-3
 prueba-3/deploy.sh staging craftech-nginx:v1      # http://localhost:8082
 prueba-3/deploy.sh production craftech-nginx:v1   # http://localhost:8083
-docker rm -f craftech-staging-web-1 craftech-production-web-1   # limpiar
+docker compose -p craftech-staging down      # limpiar: contenedor y red
+docker compose -p craftech-production down
 ```
 
 **En una VM** (documentado, no ejecutado). El mismo `deploy.sh` funciona contra un Docker remoto por SSH:
