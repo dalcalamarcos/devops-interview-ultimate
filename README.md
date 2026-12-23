@@ -26,7 +26,7 @@
 │   ├── docker-compose.yml
 │   └── .env.example
 ├── prueba-3/            # nginx + CI/CD
-│   ├── index.html       # Página por defecto de nginx
+│   ├── index.html       # Página por defecto de nginx + versión
 │   ├── Dockerfile
 │   ├── docker-compose.yml
 │   └── deploy.sh        # Deploy con healthcheck y rollback
@@ -68,11 +68,11 @@ Cada punto del [enunciado](prueba-tecnica.pdf), desafíos incluidos (requeridos 
 | 2 | Desafío: levantar el cluster sin pasos manuales | ✅ | [`up.sh`](prueba-2/k8s/up.sh), un solo comando |
 | 2 | Desafío: porqué de la estructura y manejo de variables y secretos en un ambiente real | ✅ | [Desafío: Kubernetes local con kind](#desafío-kubernetes-local-con-kind) |
 | 3 | Dockerfile de nginx con su `index.html` | ✅ | [`prueba-3/Dockerfile`](prueba-3/Dockerfile) |
-| 3 | Pipeline que se dispara al cambiar el `index.html`, construye la imagen y actualiza el servicio | ✅ ⚠️ | [`prueba-3.yml`](.github/workflows/prueba-3.yml). Validado con actionlint y simulado en local; **falta correrlo en GitHub** ([lista](#pruebas-pendientes-en-github)). |
+| 3 | Pipeline que se dispara al cambiar el `index.html`, construye la imagen y actualiza el servicio | ✅ | [`prueba-3.yml`](.github/workflows/prueba-3.yml). [Corrido en GitHub](https://github.com/dalcalamarcos/devops-interview-ultimate/actions): push a `main` → staging y tag → production. |
 | 3 | Explicación del pipeline, cómo replicarlo y justificación | ✅ | [Pipeline](#pipeline) · [Cómo replicar el entorno](#cómo-replicar-el-entorno) · [Justificación](#justificación-de-herramientas-y-plataforma) |
 | 3 | Desafío: staging en `main`, production por tag, un contenedor por ambiente | ✅ | [Desafío: ambientes, versionado y rollback](#desafío-ambientes-versionado-y-rollback) |
 | 3 | Desafío: tag único por build, sin `latest` | ✅ | Ídem |
-| 3 | Desafío: rollback | ✅ | Automático por healthcheck y manual por `workflow_dispatch`. Probado en local. |
+| 3 | Desafío: rollback | ✅ ⚠️ | Manual por `workflow_dispatch`, probado en GitHub ([#5](https://github.com/dalcalamarcos/devops-interview-ultimate/actions/runs/51424834888)). El automático por healthcheck se probó solo en local; **en GitHub no se probó**. |
 | — | Uso de IA: prompts, herramientas, MCPs y conceptos | ✅ | [Uso de IA](#uso-de-ia) |
 
 ## Prueba 1 — Diagrama de red
@@ -298,7 +298,7 @@ k8s/
 
 ## Prueba 3 — CI/CD con nginx
 
-nginx (`nginx-unprivileged`, sin root, puerto 8080) sirve el [`index.html`](prueba-3/index.html) por defecto, copiado tal cual de la imagen oficial. El pipeline está en [`.github/workflows/prueba-3.yml`](.github/workflows/prueba-3.yml), porque GitHub solo lee workflows desde la raíz del repo. El deploy lo hace [`prueba-3/deploy.sh`](prueba-3/deploy.sh).
+nginx (`nginx-unprivileged`, sin root, puerto 8080) sirve el [`index.html`](prueba-3/index.html) por defecto de la imagen oficial. El único cambio es la versión en el título y el encabezado (`Welcome to nginx! - v1.1.0`), para ver qué versión sirve cada ambiente. El pipeline está en [`.github/workflows/prueba-3.yml`](.github/workflows/prueba-3.yml), porque GitHub solo lee workflows desde la raíz del repo. El deploy lo hace [`prueba-3/deploy.sh`](prueba-3/deploy.sh).
 
 > **Importante:** el deploy corre sobre el Docker del propio runner de GitHub. **Los contenedores terminan con el job: no hay un servicio permanente.** Lo que persiste entre corridas es el estado de cada ambiente, guardado como tags puntero en GHCR. Más abajo se explica por qué, y cómo se llevaría a una VM sin cambiar `deploy.sh`.
 
@@ -342,7 +342,7 @@ workflow_dispatch (ambiente, versión)
 
 1. Hacer fork del repositorio. **En un fork, Actions viene desactivado:** hay que habilitarlo en la pestaña *Actions*. No hace falta configurar secretos: el workflow usa `GITHUB_TOKEN` para GHCR.
 2. *(Opcional)* En *Settings → Environments*, crear `production` con *Required reviewers*, para que cada deploy a production espere una aprobación manual. Es configuración del repo, no del código.
-3. Modificar `prueba-3/index.html` y pushear a `main`: corre el build y el deploy a staging.
+3. Modificar `prueba-3/index.html` (por ejemplo, la versión del título) y pushear a `main`: corre el build y el deploy a staging. En la prueba, **el primer push del repo nuevo no disparó el workflow**; lo disparó el primer commit que cambió `index.html`.
 4. **Esperar a que el deploy a staging termine bien** y recién entonces crear el tag. Si el tag llega antes, la promoción falla porque todavía no existe `staging-ok-<digest>`; en ese caso hay que borrar el tag y volver a pushearlo.
 
 ```bash
@@ -420,25 +420,34 @@ En el workflow se reemplazaría el paso "Levantar la versión vigente", que no h
 | Repetir el mismo deploy | Exit 0, sin cambios |
 | Ambiente inválido | Exit 2 con el uso correcto |
 
-### Pruebas pendientes en GitHub
+### Pruebas en GitHub
 
-No se pueden comprobar en local. Hay que verificarlas después del push:
+[Corridas en GitHub Actions](https://github.com/dalcalamarcos/devops-interview-ultimate/actions), en un repo propio:
 
-- [ ] Push a `main` que cambia `index.html`:
-  - corre el build multi-arch (el manifiesto en GHCR tiene `linux/amd64` y `linux/arm64`);
-  - se despliega a staging;
-  - se crean `staging` y `staging-ok-<digest>`.
-- [ ] Push a `main` que solo cambia el workflow: el build detecta que `sha-<src>` existe y no reconstruye.
-- [ ] Push a `main` que no toca `prueba-3/` ni el workflow: no corre.
-- [ ] Tag `v1.0.0` después de staging:
-  - la promoción reusa el mismo digest (comparar con `sha-<src>`);
-  - se despliega a production y se crea el puntero `production`.
-- [ ] Tag creado antes de que termine staging, o con un nombre inválido (`v1`): falla con un mensaje claro.
-- [ ] `workflow_dispatch` a production con `sha-…`: lo rechaza. Con `v1.0.0`: despliega.
-- [ ] Imagen que no pasa el healthcheck (por ejemplo, un commit que borre el index en el Dockerfile y después se revierta): hay rollback, el job queda en rojo y el puntero no se mueve.
-- [ ] Concurrencia: dos `workflow_dispatch` seguidos al mismo ambiente; el segundo queda pendiente y no corta al primero.
-- [ ] GHCR: el paquete se crea en el primer push y queda vinculado al repo.
-- [ ] *(Si se configuró)* La aprobación manual de production frena el job hasta aprobarlo.
+| Corrida | Evento | Resultado | Duración |
+|---|---|---|---|
+| [#1](https://github.com/dalcalamarcos/devops-interview-ultimate/actions/runs/51423078409) | Push a `main` (index `v1.0.0`) | Build multi-arch y deploy a staging | 1m 15s |
+| [#2](https://github.com/dalcalamarcos/devops-interview-ultimate/actions/runs/51423559309) | Tag `v1.0.0` | Promoción y deploy a production. El job `build` no corrió: no hubo rebuild. | 41s |
+| [#3](https://github.com/dalcalamarcos/devops-interview-ultimate/actions/runs/51423837087) | Push a `main` (index `v1.1.0`) | Build multi-arch y deploy a staging | 1m 15s |
+| [#4](https://github.com/dalcalamarcos/devops-interview-ultimate/actions/runs/51424294802) | Tag `v1.1.0` | Promoción y deploy a production, sin rebuild | 44s |
+| [#5](https://github.com/dalcalamarcos/devops-interview-ultimate/actions/runs/51424834888) | *Run workflow*: production, `v1.0.0` | Rollback manual de production a `v1.0.0`, verificado en el log del job `deploy` | 43s |
+
+Qué confirman:
+
+- [x] Un push a `main` que cambia `index.html` construye la imagen y la despliega a staging.
+- [x] Un tag después de staging se promueve sin reconstruir. La promoción exige `staging-ok-<digest>`, así que también confirma que el deploy a staging lo creó.
+- [x] El paquete en GHCR se crea con `GITHUB_TOKEN`, sin secretos.
+- [x] Rollback manual a production con una versión `v*`.
+
+**No se probó en GitHub** (queda cubierto solo por el código, la simulación local o la documentación):
+
+- [ ] **Rollback automático ante una falla:** una imagen que no pasa el healthcheck. Se probó en local con `deploy.sh` (ver [verificación](#verificación-realizada-1)), no en el runner.
+- [ ] **Concurrencia:** dos deploys seguidos al mismo ambiente; el comportamiento descrito sale de la documentación de GitHub.
+- [ ] Push que solo cambia el workflow (no debería reconstruir) y push que no toca `prueba-3/` (no debería correr).
+- [ ] Tag creado antes de que termine staging, o con un nombre inválido (`v1`).
+- [ ] `workflow_dispatch` a production con `sha-…` (debería rechazarlo).
+- [ ] Manifiesto multi-arch en GHCR (`linux/amd64` y `linux/arm64`): el build terminó bien, pero no se inspeccionó el manifiesto.
+- [ ] Aprobación manual de production: no se configuró el environment.
 
 ## Uso de IA
 
@@ -546,7 +555,9 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
   - exigir `staging-ok` para promover a production;
   - documentar la aprobación manual de production en lugar de configurarla;
   - mantener la concurrencia por defecto, documentada, en lugar de `queue: max`;
-  - los 7 ajustes de la lista anterior.
+  - los 7 ajustes de la lista anterior;
+  - corrí el pipeline en un repo propio ([corridas](https://github.com/dalcalamarcos/devops-interview-ultimate/actions)): dos ciclos push a `main` → staging y tag → production (`v1.0.0` y `v1.1.0`), y un rollback manual de production a `v1.0.0`, que verifiqué en el log del job `deploy`. Para ver qué versión sirve cada ambiente, agregué la versión al título y al encabezado de `index.html`;
+  - el rollback automático y la concurrencia no los probé en GitHub.
 - **Conceptos aplicados:**
   - Build once, promote many: production recibe el mismo digest que se probó, sin reconstruir.
   - Tags inmutables por contenido, más punteros móviles para el estado de cada ambiente.
