@@ -14,7 +14,7 @@ for cmd in docker kind kubectl openssl; do
   command -v "$cmd" >/dev/null || { echo "Falta $cmd" >&2; exit 1; }
 done
 
-if kind get clusters | grep -qx "$CLUSTER"; then
+if grep -qx "$CLUSTER" <<<"$(kind get clusters)"; then
   kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KUBECONFIG"
 else
   kind create cluster --config kind-config.yaml --kubeconfig "$KUBECONFIG"
