@@ -8,6 +8,7 @@
 
 - [Estructura del repositorio](#estructura-del-repositorio)
 - [Requisitos previos](#requisitos-previos)
+- [Cumplimiento de la consigna](#cumplimiento-de-la-consigna)
 - [Prueba 1 — Diagrama de red](#prueba-1--diagrama-de-red)
 - [Prueba 2 — Deployment Django + React](#prueba-2--deployment-django--react)
 - [Prueba 3 — CI/CD con nginx](#prueba-3--cicd-con-nginx)
@@ -45,6 +46,34 @@ Probado en macOS 26 (Apple Silicon, arm64). Las imágenes no dependen de la arqu
 | kubectl | 1.32 | Prueba 2 (desafío) |
 | openssl | cualquiera | Generar secretos locales |
 | actionlint | 1.7.12 | Prueba 3 (validar el workflow) |
+
+## Cumplimiento de la consigna
+
+Cada punto del [enunciado](prueba-tecnica.pdf), desafíos incluidos (requeridos para Semi Senior).
+
+| Prueba | Requisito | Estado | Dónde |
+|---|---|---|---|
+| 1 | Diagrama de red en AWS | ✅ | [`arquitectura.png`](prueba-1/arquitectura.png) · [`.drawio`](prueba-1/arquitectura.drawio) |
+| 1 | Cargas variables, HA, frontend JS, base relacional y no relacional, 2 microservicios externos, soluciones distribuidas | ✅ | [`descripcion.md`](prueba-1/descripcion.md#cómo-se-cumple-cada-requisito) |
+| 1 | Descripción de media a una página: decisiones, porqué de cada servicio y cómo se cumple cada requisito | ✅ | [`descripcion.md`](prueba-1/descripcion.md) |
+| 1 | Desafío: desglose por servicio | ✅ ⚠️ | [`costos.md`](prueba-1/costos.md#desglose-mensual). Estimación propia con la AWS Price List API. **Pendiente:** cargarla en la calculadora de AWS y agregar el link. |
+| 1 | Desafío: justificación de los parámetros | ✅ | [`costos.md`](prueba-1/costos.md#supuestos) |
+| 1 | Desafío: trade-offs con presupuesto −30% y tráfico ×2 | ✅ | [`costos.md`](prueba-1/costos.md#trade-offs) |
+| 2 | Dockerfile del backend y del frontend | ✅ | [`backend/Dockerfile`](prueba-2/backend/Dockerfile) · [`frontend/Dockerfile`](prueba-2/frontend/Dockerfile) |
+| 2 | Un único `docker-compose.yml` en la raíz de `prueba-2/` | ✅ | [`docker-compose.yml`](prueba-2/docker-compose.yml) |
+| 2 | Instrucciones para compilar y levantar en local | ✅ | [Cómo compilar y levantar en local](#cómo-compilar-y-levantar-en-local) |
+| 2 | Instrucciones para desplegar en la nube | ✅ | [Cómo desplegar en la nube](#cómo-desplegar-en-la-nube) (documentado, no ejecutado) |
+| 2 | Justificación (supervisor, scripts, compose, Kubernetes) | ✅ | [Decisiones](#decisiones) |
+| 2 | Desafío: Deployment, Service e Ingress por servicio | ✅ | [`prueba-2/k8s/app/`](prueba-2/k8s/app). Postgres no tiene Ingress porque no se expone. |
+| 2 | Desafío: levantar el cluster sin pasos manuales | ✅ | [`up.sh`](prueba-2/k8s/up.sh), un solo comando |
+| 2 | Desafío: porqué de la estructura y manejo de variables y secretos en un ambiente real | ✅ | [Desafío: Kubernetes local con kind](#desafío-kubernetes-local-con-kind) |
+| 3 | Dockerfile de nginx con su `index.html` | ✅ | [`prueba-3/Dockerfile`](prueba-3/Dockerfile) |
+| 3 | Pipeline que se dispara al cambiar el `index.html`, construye la imagen y actualiza el servicio | ✅ ⚠️ | [`prueba-3.yml`](.github/workflows/prueba-3.yml). Validado con actionlint y simulado en local; **falta correrlo en GitHub** ([lista](#pruebas-pendientes-en-github)). |
+| 3 | Explicación del pipeline, cómo replicarlo y justificación | ✅ | [Pipeline](#pipeline) · [Cómo replicar el entorno](#cómo-replicar-el-entorno) · [Justificación](#justificación-de-herramientas-y-plataforma) |
+| 3 | Desafío: staging en `main`, production por tag, un contenedor por ambiente | ✅ | [Desafío: ambientes, versionado y rollback](#desafío-ambientes-versionado-y-rollback) |
+| 3 | Desafío: tag único por build, sin `latest` | ✅ | Ídem |
+| 3 | Desafío: rollback | ✅ | Automático por healthcheck y manual por `workflow_dispatch`. Probado en local. |
+| — | Uso de IA: prompts, herramientas, MCPs y conceptos | ✅ | [Uso de IA](#uso-de-ia) |
 
 ## Prueba 1 — Diagrama de red
 
