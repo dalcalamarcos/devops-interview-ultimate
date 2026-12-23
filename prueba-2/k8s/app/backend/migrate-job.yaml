@@ -1,0 +1,46 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # up.sh lo borra y lo vuelve a crear en cada corrida: el template de un Job es inmutable.
+  name: migrate
+spec:
+  backoffLimit: 5
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: migrate
+          image: craftech/backend:local
+          command:
+            - sh
+            - -c
+            - python manage.py migrate --noinput && if [ "$LOAD_FIXTURES" = "1" ]; then python manage.py loaddata initial_data.json; fi
+          envFrom:
+            - configMapRef:
+                name: app-config
+          env:
+            - name: SQL_DATABASE
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: POSTGRES_DB}
+            - name: SQL_USER
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: POSTGRES_USER}
+            - name: SQL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: app-secrets, key: SECRET_KEY}
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]

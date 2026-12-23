@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: craftech
+
+resources:
+  - namespace.yaml
+  - postgres/statefulset.yaml
+  - postgres/service.yaml
+  - backend/deployment.yaml
+  - backend/service.yaml
+  - backend/ingress.yaml
+  - backend/migrate-job.yaml
+  - frontend/deployment.yaml
+  - frontend/service.yaml
+  - frontend/ingress.yaml
+
+# Los generadores agregan un hash al nombre: si cambia un valor, los pods se recrean solos.
+configMapGenerator:
+  - name: app-config
+    envs:
+      - config.env
+
+# .secrets/app.env lo genera up.sh y está ignorado por git.
+secretGenerator:
+  - name: app-secrets
+    envs:
+      - .secrets/app.env

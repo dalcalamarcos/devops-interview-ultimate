@@ -1,0 +1,14 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: craftech
+nodes:
+  - role: control-plane
+    # kind 0.33 no publica imagen 1.33; 1.34 es la más cercana a kubectl 1.32 (ver README).
+    image: kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
+    labels:
+      ingress-ready: "true"
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 8081
+        listenAddress: 127.0.0.1
+        protocol: TCP

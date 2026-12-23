@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      initContainers:
+        # Espera a que el Job aplique las migraciones (también cubre que la base todavía no esté lista).
+        - name: wait-migrations
+          image: craftech/backend:local
+          command: [sh, -c, 'until python manage.py migrate --check >/dev/null 2>&1; do echo "esperando migraciones"; sleep 2; done']
+          envFrom: &env-from
+            - configMapRef:
+                name: app-config
+          env: &env
+            - name: SQL_DATABASE
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: POSTGRES_DB}
+            - name: SQL_USER
+              valueFrom:
+                configMapKeyRef: {name: app-config, key: POSTGRES_USER}
+            - name: SQL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: app-secrets, key: SECRET_KEY}
+          securityContext: &container-security
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+      containers:
+        - name: backend
+          image: craftech/backend:local
+          envFrom: *env-from
+          env: *env
+          ports:
+            - name: http
+              containerPort: 8000
+          # kubelet manda como Host la IP del pod, que no está en ALLOWED_HOSTS.
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext: *container-security
