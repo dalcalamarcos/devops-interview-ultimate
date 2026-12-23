@@ -1,0 +1,10 @@
+.git
+.env*
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+static/
+media/
+db.sqlite3
+Dockerfile
+.dockerignore
