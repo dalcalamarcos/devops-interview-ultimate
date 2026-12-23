@@ -6,29 +6,25 @@ Diagrama editable: [`arquitectura.drawio`](arquitectura.drawio). Costos: [`costo
 
 ## Arquitectura y decisiones
 
-La aplicación corre en una sola región (`us-east-1`), repartida en **dos zonas de disponibilidad**. La VPC tiene tres capas de subnets por AZ: **pública** (ALB y NAT), **privada de aplicación** (contenedores) y **privada de datos** (base relacional). Solo el ALB y los NAT tienen IP pública.
+Una región (`us-east-1`) con **dos zonas de disponibilidad** y tres capas de subnets por AZ: pública (ALB y NAT, los únicos con IP pública), privada de aplicación y privada de datos.
 
-- **CloudFront como única entrada.** Sirve el build de React desde S3 y enruta `/api/*` al ALB. Con un solo dominio no hace falta CORS, el TLS y la caché quedan en el edge y la protección está en un único punto. El bucket es privado y solo CloudFront lo lee (OAC). El ALB solo acepta tráfico desde CloudFront: el security group usa la prefix list administrada de CloudFront y el listener exige un header secreto.
-- **AWS WAF** asociado a CloudFront. Usa reglas administradas (OWASP comunes, entradas maliciosas conocidas, reputación de IP) y un rate limit por IP. **Route 53** resuelve el dominio con un alias a CloudFront.
-- **ECS Fargate detrás de un ALB.** El backend Django + Gunicorn corre como contenedor sin administrar servidores. Elegí Fargate antes que EKS porque para un solo servicio la operación de un cluster no se justifica. Lo elegí antes que Lambda por el modelo de Django (procesos largos, pool de conexiones). Las tasks usan ARM (Graviton), que es alrededor de un 20% más barato. El servicio escala por CPU y por requests por target, con un mínimo de 2 tasks (una por AZ) y un máximo de 8.
-- **Aurora PostgreSQL** con un writer en la AZ A y una réplica en la AZ B. El almacenamiento se replica en 6 copias sobre 3 AZ. Si cae el writer, la réplica se promueve en menos de un minuto y además absorbe lecturas. Lo elegí antes que RDS Multi-AZ clásico porque ahí el standby no atiende lecturas y el failover es más lento.
-- **DynamoDB on-demand** como base no relacional (sesiones, eventos, datos sin esquema fijo). Es un servicio administrado y regional, replicado en 3 AZ, que se paga por request. Se accede por un **gateway endpoint**, sin pasar por el NAT y sin costo.
-- **Microservicios externos.** Las llamadas salen por un **NAT Gateway por AZ**, para que la caída de una AZ no corte la salida de la otra. El cliente HTTP del backend aplica timeouts, reintentos con backoff y circuit breaker, de modo que una dependencia lenta no agote los workers.
-- **Servicios de soporte:** ECR (imágenes), Secrets Manager (credenciales de Aurora con rotación) y CloudWatch (logs, métricas, alarmas y la señal de autoscaling).
+- **CloudFront como única entrada:** sirve el build de React desde S3 (bucket privado, OAC) y enruta `/api/*` al ALB. Un solo dominio evita CORS y concentra TLS, caché y protección en el edge. El ALB solo acepta tráfico de CloudFront (prefix list administrada y header secreto).
+- **AWS WAF** en CloudFront, con reglas administradas y rate limit por IP. **Route 53** resuelve el dominio con un alias.
+- **ECS Fargate detrás del ALB** para Django + Gunicorn, sin servidores que administrar. EKS no se justifica para un solo servicio, y Lambda no encaja con procesos largos y pool de conexiones. Tasks ARM (Graviton), un 20% más baratas, que escalan por CPU y requests de 2 (una por AZ) a 8.
+- **Aurora PostgreSQL:** writer en la AZ A y réplica en la B, que atiende lecturas y se promueve en menos de un minuto si cae el writer. El almacenamiento guarda 6 copias en 3 AZ. En RDS Multi-AZ clásico el standby no lee y el failover es más lento.
+- **DynamoDB on-demand** para sesiones y eventos: regional, replicada en 3 AZ y paga por request. Se accede por un gateway endpoint, sin pasar por el NAT.
+- **Microservicios externos** vía un **NAT Gateway por AZ**, para que la caída de una zona no corte la salida de la otra. El cliente HTTP aplica timeouts, reintentos con backoff y circuit breaker.
+- **Soporte:** ECR, Secrets Manager (credenciales de Aurora con rotación) y CloudWatch (logs, métricas, alarmas y señal de autoscaling).
 
 ## Cómo se cumple cada requisito
 
 | Requisito | Cómo se cumple |
 |---|---|
-| Cargas variables | Las tasks de ECS escalan horizontalmente (de 2 a 8). CloudFront absorbe el contenido estático en el edge. DynamoDB on-demand y Aurora con réplica de lectura acompañan los picos sin aprovisionar. |
-| Alta disponibilidad | Todo está duplicado en 2 AZ: ALB, tasks, NAT y Aurora (writer + réplica con failover automático). CloudFront, S3, DynamoDB y Route 53 son multi-AZ por diseño. |
-| Frontend en JavaScript | El build de React es estático en S3 y se distribuye por CloudFront. No necesita servidores. |
-| Base relacional y no relacional | Aurora PostgreSQL (relacional) y DynamoDB (no relacional), ambas en subnets o endpoints privados. |
-| Consumo de 2 microservicios externos | Salida HTTPS por NAT Gateway (uno por AZ), con timeouts, reintentos y circuit breaker en el cliente. |
-| Soluciones distribuidas | CDN global (CloudFront), balanceo entre AZ, contenedores replicados sin estado, almacenamiento de Aurora y DynamoDB replicado en 3 AZ. |
+| Cargas variables | ECS escala de 2 a 8 tasks; CloudFront absorbe el estático; DynamoDB on-demand y la réplica de Aurora acompañan los picos. |
+| Alta disponibilidad | ALB, tasks, NAT y Aurora duplicados en 2 AZ, con failover automático. CloudFront, S3, DynamoDB y Route 53 son multi-AZ por diseño. |
+| Frontend en JavaScript | Build estático de React en S3, distribuido por CloudFront. |
+| Base relacional y no relacional | Aurora PostgreSQL y DynamoDB, en subnets o endpoints privados. |
+| 2 microservicios externos | HTTPS saliente por NAT (uno por AZ), con timeouts, reintentos y circuit breaker. |
+| Soluciones distribuidas | CDN global, balanceo entre AZ, contenedores replicados sin estado y almacenamiento replicado en 3 AZ. |
 
-## Alternativas descartadas
-
-- **3 AZ:** más resiliencia, pero suma un NAT y más tasks mínimas. Con 2 AZ se cubre la caída de una zona, y el almacenamiento de datos ya usa 3.
-- **ALB público con CORS:** obliga a tener dos dominios, dos puntos de WAF y a exponer el ALB a internet.
-- **Interface endpoints (ECR, Logs, Secrets Manager):** sacarían ese tráfico del NAT, pero cuestan unos USD 7 por mes por endpoint y AZ. Los sumaría si el volumen de pulls y logs lo justifica.
+Alternativas descartadas: ver el [README](../README.md#alternativas-descartadas).

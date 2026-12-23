@@ -62,8 +62,8 @@ Aurora es el 58% del total. Casi todo el resto del costo fijo son las horas de N
 
 | Servicio | Propia | Calculadora | Diferencia | Por qué |
 |---|---:|---:|---:|---|
-| Elastic Load Balancing | 22,27 | 19,23 | −3,04 | Con los parámetros de tráfico, la calculadora da unas 0,5 LCU promedio. Yo había redondeado a 1 LCU. |
-| Amazon DynamoDB | 12,50 | 15,00 | +2,50 | La calculadora cobra los 10 GB de almacenamiento (10 × 0,25). Yo los había dado por cubiertos por la capa gratuita, aunque los supuestos la excluyen: la calculadora es la consistente. |
+| Elastic Load Balancing | 22,27 | 19,23 | −3,04 | Con los parámetros de tráfico, la calculadora da unas 0,5 LCU promedio. La estimación propia redondeaba a 1 LCU. |
+| Amazon DynamoDB | 12,50 | 15,00 | +2,50 | La calculadora cobra los 10 GB de almacenamiento (10 × 0,25). La estimación propia los daba por cubiertos por la capa gratuita, aunque los supuestos la excluyen: la calculadora es la consistente. |
 | Amazon CloudWatch | 11,60 | 11,09 | −0,51 | La calculadora aplica compresión al almacenamiento de logs. |
 | AWS Fargate | 43,25 | 43,26 | +0,01 | Redondeo. |
 | **Total** | **734,04** | **733,00** | **−1,04** | |
@@ -95,6 +95,8 @@ Sin cambios de arquitectura, el costo pasa de **≈ 734 a ≈ 975 USD/mes (+33%)
 | Aurora (solo crece el I/O) | 424,60 | 464,60 |
 | DynamoDB | 12,50 | 25,00 |
 | ALB, NAT, CloudWatch, transferencia entre AZ | 106,07 | 129,01 |
+| IPv4, Route 53, S3, Secrets Manager, ECR (no cambian) | 16,12 | 16,12 |
+| **Total** | **734,04** | **975,23** |
 
 Qué hay que ajustar y qué riesgo aparece:
 - **Fargate:** subir el máximo de 8 a 16 tasks y vigilar que (workers × tasks) no supere el `max_connections` de Aurora. Si se acerca, conviene sumar RDS Proxy.

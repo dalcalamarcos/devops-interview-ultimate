@@ -89,6 +89,12 @@ Cada punto del [enunciado](prueba-tecnica.pdf), desafíos incluidos (requeridos 
 
 AWS en `us-east-1`, con 2 zonas de disponibilidad y subnets públicas, privadas de aplicación y privadas de datos. CloudFront es la única entrada: sirve el frontend React desde S3 y enruta `/api/*` a un ALB, con WAF delante y Route 53 para el DNS. El backend corre en ECS Fargate con autoscaling entre 2 y 8 tasks. Los datos van en Aurora PostgreSQL (writer más una réplica en la otra AZ) y en DynamoDB on-demand, a la que se accede por un gateway endpoint. Los dos microservicios externos se consumen por un NAT Gateway en cada AZ, con timeouts, reintentos y circuit breaker.
 
+### Alternativas descartadas
+
+- **3 AZ:** más resiliencia, pero suma un NAT y más tasks mínimas. Con 2 AZ se cubre la caída de una zona, y el almacenamiento de datos ya usa 3.
+- **ALB público con CORS:** obliga a tener dos dominios, dos puntos de WAF y a exponer el ALB a internet.
+- **Interface endpoints (ECR, Logs, Secrets Manager):** sacarían ese tráfico del NAT, pero cuestan unos USD 7 por mes por endpoint y AZ. Los sumaría si el volumen de pulls y logs lo justifica.
+
 ### Desafío: estimación de costos
 
 Unos **734 USD/mes** para 30 M de requests de API y 500 GB de salida por mes. Aurora representa el 58%. Con un presupuesto 30% menor, el costo baja a unos 495 USD/mes con una instancia reservada para el writer, la réplica en `t4g.medium` y un solo NAT, a cambio de perder capacidad tras un failover y la salida redundante. Con el tráfico duplicado sube a unos 975 USD/mes (+33%), porque la mayor parte del costo es fija. La [estimación en la calculadora de AWS](https://calculator.aws/#/estimate?id=be699a4633f18481754f24b61e9e881f22f611cf) da **733 USD/mes**, contra 734 de la estimación propia hecha con la AWS Price List API; las diferencias están en [`costos.md`](prueba-1/costos.md#contraste-con-la-calculadora).
@@ -453,8 +459,8 @@ Qué confirman:
 
 ### Herramientas, MCPs y skills
 
-- **Claude (chat):** para analizar la consigna y elaborar el prompt inicial de trabajo.
-- **Claude Code:** para el desarrollo, solo con sus herramientas nativas (lectura y edición de archivos, terminal, búsqueda web).
+- **Claude (chat):** para analizar la consigna, elaborar el prompt inicial de trabajo y revisar contra la consigna cada plan que proponía Claude Code. De esas revisiones salieron los hallazgos iniciales del código, los ajustes a los planes de las pruebas 2 y 3 y varias de las correcciones que figuran abajo. Yo los evalué y, los que aprobé, se los pasé a Claude Code.
+- **Claude Code:** para el desarrollo, solo con sus herramientas nativas (lectura y edición de archivos, terminal, búsqueda web y navegador integrado).
 - **MCPs y skills:** ninguno, porque trabajé desde un equipo que no es el habitual. De haberlos usado, habrían sido estos:
   - **AWS Documentation MCP:** consultar la documentación oficial al elegir y justificar servicios (prueba 1).
   - **AWS Pricing MCP:** obtener precios actualizados para la estimación de costos (prueba 1).
@@ -463,21 +469,23 @@ Qué confirman:
 
 ### Cómo planteé el trabajo
 
-Con Claude armé un prompt inicial con estos elementos:
+Con Claude (chat) armé un prompt inicial con estos elementos:
 - fases en orden (preparación, una por prueba y cierre);
 - un plan que apruebo antes de escribir cualquier archivo, verificación con resultados reales y commits solo con mi OK;
-- límites explícitos: no usar mis cuentas laborales, no hacer push, ningún secreto en el repo;
+- límites explícitos: no usar otras cuentas configuradas en el equipo, no hacer push, ningún secreto en el repo;
 - una propuesta técnica de partida para cada prueba, que la IA debía cuestionar.
+
+En cada fase, Claude Code proponía un plan; yo lo revisaba con Claude (chat) contra la consigna, evaluaba lo que salía de esa revisión y le pasaba a Claude Code los ajustes que aprobaba.
 
 El primer commit es el repositorio original sin cambios, así el diff muestra exactamente qué se hizo.
 
 ### Prueba 1
 
-- **Prompts:** pedí el diagrama editable con su imagen, la descripción y los costos a partir de mi propuesta (AWS, 2 AZ, S3 + CloudFront, ECS Fargate, Aurora + DynamoDB, NAT por AZ). Le pedí que cuestionara la propuesta y que cada precio tuviera fuente y fecha, marcado como estimación propia hasta cargarlo yo en la calculadora.
-- **Qué hizo la IA:** propuso los ajustes al diseño, que aprobé: CloudFront como única entrada que también enruta `/api/*`, gateway endpoints para S3 y DynamoDB, y servicios de soporte en el diagrama. También generó el `.drawio` y lo exportó, obtuvo los precios de la AWS Price List API, calculó el desglose y los escenarios, y redactó la descripción y los costos.
+- **Prompts:** el prompt inicial pedía el diagrama editable con su imagen, la descripción y los costos a partir de una propuesta de partida (AWS, 2 AZ, S3 + CloudFront, ECS Fargate, Aurora + DynamoDB, NAT por AZ), que la IA debía cuestionar, y que cada precio tuviera fuente y fecha, marcado como estimación propia hasta cargarlo yo en la calculadora.
+- **Qué hizo Claude Code:** propuso ajustes al diseño, que aprobé: CloudFront como única entrada que también enruta `/api/*`, gateway endpoints para S3 y DynamoDB, y servicios de soporte en el diagrama. También generó el `.drawio` y lo exportó, obtuvo los precios de la AWS Price List API, calculó el desglose y los escenarios, y redactó la descripción y los costos.
 - **Qué revisé y decidí yo:**
-  - aprobé el plan con la región `us-east-1`, el escenario de tráfico propuesto y la decisión de no sumar SQS sin un caso concreto;
-  - cargué yo la estimación en la [calculadora de AWS](https://calculator.aws/#/estimate?id=be699a4633f18481754f24b61e9e881f22f611cf) con los parámetros de `costos.md`: 733 USD/mes, contra 734 de la estimación propia. El formulario de VPC exige un NAT regional, así que cargué 1 zonal + 1 regional, con el mismo costo.
+  - aprobé el plan y elegí la región `us-east-1`, el escenario de tráfico propuesto y no sumar SQS sin un caso concreto;
+  - cargué la estimación en la [calculadora de AWS](https://calculator.aws/#/estimate?id=be699a4633f18481754f24b61e9e881f22f611cf) con los parámetros de `costos.md`: 733 USD/mes, contra 734 de la estimación propia. El formulario de VPC exige un NAT regional, así que cargué 1 zonal + 1 regional, con el mismo costo.
 - **Conceptos aplicados:**
   - Defensa en capas por subnets: solo el ALB y el NAT son públicos.
   - Origen único detrás de una CDN, que evita CORS y concentra TLS y WAF.
@@ -490,7 +498,7 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
 
 ### Prueba 2
 
-- **Prompts:** le pasé a la IA lo que yo había visto en el código (el `flush` en cada arranque, la URL de la API fija, el compose solo con la base, las credenciales versionadas y las versiones EOL) junto con una propuesta: Gunicorn, nginx con proxy de `/api/`, migraciones aparte, healthchecks y kind con un controller mantenido. Le pedí que lo confirmara antes de apoyarse en eso. Al aprobar el plan agregué ajustes que cambiaron el resultado:
+- **Prompts:** el prompt inicial llevaba los hallazgos iniciales del código, que salieron de revisarlo con Claude (chat) (el `flush` en cada arranque, la URL de la API fija, el compose solo con la base, las credenciales versionadas y las versiones EOL), y una propuesta: Gunicorn, nginx con proxy de `/api/`, migraciones aparte, healthchecks y kind con un controller mantenido. Pedía que Claude Code lo confirmara antes de apoyarse en eso. Al aprobar el plan le pasé ajustes que salieron de revisarlo con Claude (chat) y que cambiaron el resultado:
   - documentar como deuda que Django 4.0 también está fuera de soporte;
   - controlar el fixture con una variable y revisar si el usuario era superusuario;
   - que `up.sh` actualice los pods cuando cambia el código;
@@ -498,16 +506,16 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
   - actualizar los README de la app;
   - dar los comandos de despliegue en la nube y explicar por qué no supervisor;
   - documentar, sin tocar el código, el 500 en el login al cambiar `SECRET_KEY`.
-- **Qué hizo la IA:**
+- **Qué hizo Claude Code:**
   - confirmó los problemas del código;
   - escribió los Dockerfiles, el `nginx.conf`, el compose, los manifests, `up.sh` y `down.sh`;
   - verificó todo en compose y en kind (build desde cero, tests, registro y login en el navegador, persistencia, idempotencia, actualización de imágenes) y comprobó el 500 del login;
   - redactó esta sección.
 - **Qué revisé y decidí yo:**
-  - los ajustes de la lista anterior;
-  - no actualizar Django;
-  - usar el nodo 1.34.11 cuando no había imagen 1.33 para kind 0.33, sin tocar mi kubectl;
-  - frenar una segunda sesión de Claude Code que corría comandos de compose sobre el mismo repo e interfería con las pruebas.
+  - evalué y aprobé los ajustes de la lista anterior;
+  - elegí no actualizar Django y documentarlo como deuda;
+  - elegí el nodo 1.34.11 cuando no había imagen 1.33 para kind 0.33, sin tocar mi kubectl;
+  - detuve una segunda sesión de Claude Code que corría comandos de compose sobre el mismo repo e interfería con las pruebas (la detectó Claude Code);
   - probé a mano en el navegador:
     - en compose: registro, login y logout, y volví a entrar con el mismo usuario después de recrear el backend con `docker compose up -d --force-recreate backend`;
     - en kind: registro y login.
@@ -524,18 +532,18 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
   - StatefulSet con volumen persistente para datos que sobreviven al pod.
   - Política de compatibilidad de versiones entre kubectl y el API server.
 - **Correcciones:**
-  - La IA propuso fijar el nodo en 1.33 sin verificar: kind 0.33 no publica esa imagen.
+  - Claude Code propuso fijar el nodo en 1.33 sin verificar: kind 0.33 no publica esa imagen.
   - Errores que aparecieron al verificar y se corrigieron:
     - a `psycopg2` le faltaban los headers de libc (`libc6-dev`);
     - el healthcheck del frontend usaba `localhost`, que resolvía a IPv6 mientras nginx escucha en IPv4;
     - `migrate` y `backend` construían la misma imagen dos veces;
     - gunicorn 27 intentaba crear un socket de control en un home inexistente;
     - con provenance activado, el ID de la imagen cambiaba en cada build y rompía el criterio de tags por contenido.
-  - Yo señalé dos problemas que el plan no cubría: con el mismo tag los pods no se actualizan, y nginx puede quedar con la IP vieja del backend.
+  - La revisión del plan con Claude (chat) marcó dos problemas que el plan no cubría: con el mismo tag los pods no se actualizan, y nginx puede quedar con la IP vieja del backend. Los evalué y se los pasé a Claude Code.
 
 ### Prueba 3
 
-- **Prompts:** propuse GitHub Actions + GHCR + Compose, con staging en `main`, production por tag promoviendo la misma imagen, tags por SHA y versión, rollback automático y manual, permisos mínimos y concurrencia por ambiente. Pedí comparar dónde desplegar (VM por SSH, efímero en el runner, runner self-hosted) y tener en cuenta que `paths` no aplica a tags, que GHCR exige minúsculas y que hay que soportar arm64 y amd64. Al aprobar el plan agregué ajustes:
+- **Prompts:** el prompt inicial proponía GitHub Actions + GHCR + Compose, con staging en `main`, production por tag promoviendo la misma imagen, tags por SHA y versión, rollback automático y manual, permisos mínimos y concurrencia por ambiente. Pedía comparar dónde desplegar (VM por SSH, efímero en el runner, runner self-hosted) y tener en cuenta que `paths` no aplica a tags, que GHCR exige minúsculas y que hay que soportar arm64 y amd64. Al aprobar el plan le pasé ajustes que salieron de revisarlo con Claude (chat):
   - no pisar `sha-<src>` cuando solo cambia el workflow;
   - contemplar el primer deploy sin versión anterior y probarlo;
   - revisar cómo funciona realmente la concurrencia y qué implica para production;
@@ -543,7 +551,7 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
   - checkout con historial completo;
   - nombrar el compose igual que en la prueba 2;
   - decir sin vueltas que no hay un servicio permanente, mostrar cómo sería con una VM y aclarar los pasos del fork y del tag.
-- **Qué hizo la IA:**
+- **Qué hizo Claude Code:**
   - comparó las opciones de deploy;
   - escribió el Dockerfile, el compose, `deploy.sh` y el workflow;
   - consultó la documentación de concurrencia y las versiones de las actions;
@@ -551,11 +559,11 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
   - simuló en local deploys, una imagen rota, el rollback y el primer deploy fallido;
   - redactó esta sección.
 - **Qué revisé y decidí yo:**
-  - deploy efímero con punteros en el registro;
-  - exigir `staging-ok` para promover a production;
-  - documentar la aprobación manual de production en lugar de configurarla;
-  - mantener la concurrencia por defecto, documentada, en lugar de `queue: max`;
-  - los 7 ajustes de la lista anterior;
+  - elegí el deploy efímero con punteros en el registro;
+  - elegí exigir `staging-ok` para promover a production;
+  - elegí documentar la aprobación manual de production en lugar de configurarla;
+  - elegí mantener la concurrencia por defecto, documentada, en lugar de `queue: max`;
+  - evalué y aprobé los 7 ajustes de la lista anterior;
   - corrí el pipeline en un repo propio ([corridas](https://github.com/dalcalamarcos/devops-interview-ultimate/actions)): dos ciclos push a `main` → staging y tag → production (`v1.0.0` y `v1.1.0`), y un rollback manual de production a `v1.0.0`, que verifiqué en el log del job `deploy`. Para ver qué versión sirve cada ambiente, agregué la versión al título y al encabezado de `index.html`;
   - el rollback automático y la concurrencia no los probé en GitHub.
 - **Conceptos aplicados:**
@@ -568,8 +576,8 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
   - Grupos de concurrencia para serializar deploys por ambiente.
   - Builds multi-arquitectura con buildx.
 - **Correcciones:**
-  - En el plan, la IA describió que la concurrencia "encola" los deploys. Corregí que GitHub conserva una sola corrida pendiente y cancela la anterior, y la documentación lo confirmó.
-  - Señalé el problema de pisar `sha-<src>` cuando solo cambia el workflow y el caso del primer deploy sin versión anterior.
+  - En el plan, Claude Code describió que la concurrencia "encola" los deploys. La revisión con Claude (chat) marcó que GitHub conserva una sola corrida pendiente y cancela la anterior, y la documentación lo confirmó.
+  - La misma revisión marcó el problema de pisar `sha-<src>` cuando solo cambia el workflow y el caso del primer deploy sin versión anterior. Los evalué y se los pasé a Claude Code.
   - Al verificar:
     - el `run` por defecto de GitHub no tiene `pipefail`, y un fallo antes de `| jq` pasaba desapercibido: se agregó `shell: bash`;
     - shellcheck encontró en `prueba-2/k8s/up.sh` una condición de carrera con `grep -q` bajo `pipefail`, corregida en un commit aparte.
