@@ -1,0 +1,13 @@
+# Un proyecto de compose por ambiente (deploy.sh usa -p craftech-<ambiente>): cada uno tiene su contenedor.
+services:
+  web:
+    image: ${IMAGE:?definir IMAGE}
+    ports:
+      - "${PORT:?definir PORT}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
