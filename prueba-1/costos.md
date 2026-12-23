@@ -1,6 +1,8 @@
 # Prueba 1 — Estimación de costos
 
-> **Estado: estimación propia, todavía no cargada en la AWS Pricing Calculator.** Los precios unitarios salen de la AWS Price List Bulk API pública (`https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/<servicio>/current/us-east-1/index.json`), consultada el **2026-12-23**, salvo que se indique otra fuente. La tabla de [parámetros para la calculadora](#parámetros-para-la-calculadora) permite reproducir el cálculo.
+> **Estimación cargada en la [AWS Pricing Calculator](https://calculator.aws/#/estimate?id=be699a4633f18481754f24b61e9e881f22f611cf): 733,00 USD/mes** (12 meses: 8.796 USD), con precios del 2026-12-23. La estimación propia de este documento da 734,04 USD; las diferencias están en [contraste con la calculadora](#contraste-con-la-calculadora).
+>
+> Los precios unitarios salen de la AWS Price List Bulk API pública (`https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/<servicio>/current/us-east-1/index.json`), consultada el **2026-12-23**, salvo que se indique otra fuente. La tabla de [parámetros para la calculadora](#parámetros-para-la-calculadora) permite reproducir el cálculo.
 
 ## Supuestos
 
@@ -52,7 +54,21 @@ Aurora es el 58% del total. Casi todo el resto del costo fijo son las horas de N
 | CloudWatch: 0,50 USD/GB de logs ingeridos; 0,03 USD/GB-mes; 0,10 USD por alarma | `AmazonCloudWatch`, 2026-12-17 |
 | ECR: 0,10 USD/GB-mes | `AmazonECR`, 2026-12-10 |
 | Transferencia regional entre AZ: 0,01 USD/GB | `AWSDataTransfer`, 2026-12-16 |
-| NAT Gateway: 0,045 USD/h; 0,045 USD/GB procesado | [Página de precios de VPC](https://aws.amazon.com/vpc/pricing/), consultada el 2026-12-23. El ejemplo de la página es de `us-east-2`; **falta confirmar `us-east-1` en la calculadora.** |
+| NAT Gateway: 0,045 USD/h; 0,045 USD/GB procesado | [Página de precios de VPC](https://aws.amazon.com/vpc/pricing/), consultada el 2026-12-23 (el ejemplo es de `us-east-2`). **Confirmado para `us-east-1` en la calculadora:** el total de VPC coincide (84,80 USD). |
+
+## Contraste con la calculadora
+
+[Estimación en la AWS Pricing Calculator](https://calculator.aws/#/estimate?id=be699a4633f18481754f24b61e9e881f22f611cf), cargada con los [parámetros de abajo](#parámetros-para-la-calculadora). Coincide con la estimación propia en 10 de 13 servicios:
+
+| Servicio | Propia | Calculadora | Diferencia | Por qué |
+|---|---:|---:|---:|---|
+| Elastic Load Balancing | 22,27 | 19,23 | −3,04 | Con los parámetros de tráfico, la calculadora da unas 0,5 LCU promedio. Yo había redondeado a 1 LCU. |
+| Amazon DynamoDB | 12,50 | 15,00 | +2,50 | La calculadora cobra los 10 GB de almacenamiento (10 × 0,25). Yo los había dado por cubiertos por la capa gratuita, aunque los supuestos la excluyen: la calculadora es la consistente. |
+| Amazon CloudWatch | 11,60 | 11,09 | −0,51 | La calculadora aplica compresión al almacenamiento de logs. |
+| AWS Fargate | 43,25 | 43,26 | +0,01 | Redondeo. |
+| **Total** | **734,04** | **733,00** | **−1,04** | |
+
+Los trade-offs de abajo se calcularon sobre la estimación propia. Con una diferencia del 0,1%, las conclusiones no cambian: el objetivo de −30% pasa de ≤ 514 a ≤ 513 USD y el escenario recortado (≈ 495 USD) lo sigue cumpliendo.
 
 ## Trade-offs
 
@@ -102,7 +118,7 @@ Región: **US East (N. Virginia)**, 730 h/mes, precios on-demand.
 | AWS Fargate | Linux, ARM; 3 tasks; 24 h/día; 0,5 vCPU; 1 GB de memoria; 20 GB de almacenamiento efímero |
 | Amazon Aurora PostgreSQL-Compatible | Aurora Standard; 2 nodos `db.r6g.large` on-demand; 50 GB de almacenamiento; 200 M de I/O/mes; backup adicional: 0 |
 | Amazon DynamoDB | On-demand, clase Standard; 10 GB; 10 M de escrituras; 50 M de lecturas (consistentes) |
-| Amazon VPC | 2 NAT Gateways; 100 GB procesados en total; 4 IPv4 públicas en uso |
+| Amazon VPC | 2 NAT Gateways; 100 GB procesados en total; 4 IPv4 públicas en uso. El formulario exige al menos un NAT regional: se cargó 1 zonal + 1 regional activo en 1 AZ, con el mismo costo que 2 zonales. |
 | AWS Secrets Manager | 2 secretos; llamadas a la API despreciables |
 | Amazon CloudWatch | 20 GB de logs ingeridos (Standard); 20 GB almacenados; 10 alarmas estándar |
 | Amazon ECR | 2 GB almacenados |

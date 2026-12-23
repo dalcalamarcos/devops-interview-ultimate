@@ -56,7 +56,7 @@ Cada punto del [enunciado](prueba-tecnica.pdf), desafíos incluidos (requeridos 
 | 1 | Diagrama de red en AWS | ✅ | [`arquitectura.png`](prueba-1/arquitectura.png) · [`.drawio`](prueba-1/arquitectura.drawio) |
 | 1 | Cargas variables, HA, frontend JS, base relacional y no relacional, 2 microservicios externos, soluciones distribuidas | ✅ | [`descripcion.md`](prueba-1/descripcion.md#cómo-se-cumple-cada-requisito) |
 | 1 | Descripción de media a una página: decisiones, porqué de cada servicio y cómo se cumple cada requisito | ✅ | [`descripcion.md`](prueba-1/descripcion.md) |
-| 1 | Desafío: desglose por servicio | ✅ ⚠️ | [`costos.md`](prueba-1/costos.md#desglose-mensual). Estimación propia con la AWS Price List API. **Pendiente:** cargarla en la calculadora de AWS y agregar el link. |
+| 1 | Desafío: desglose por servicio, con la calculadora de AWS | ✅ | [`costos.md`](prueba-1/costos.md#desglose-mensual) · [estimación en la calculadora](https://calculator.aws/#/estimate?id=be699a4633f18481754f24b61e9e881f22f611cf): 733 USD/mes. [Contraste](prueba-1/costos.md#contraste-con-la-calculadora) con la estimación propia (734 USD). |
 | 1 | Desafío: justificación de los parámetros | ✅ | [`costos.md`](prueba-1/costos.md#supuestos) |
 | 1 | Desafío: trade-offs con presupuesto −30% y tráfico ×2 | ✅ | [`costos.md`](prueba-1/costos.md#trade-offs) |
 | 2 | Dockerfile del backend y del frontend | ✅ | [`backend/Dockerfile`](prueba-2/backend/Dockerfile) · [`frontend/Dockerfile`](prueba-2/frontend/Dockerfile) |
@@ -91,7 +91,7 @@ AWS en `us-east-1`, con 2 zonas de disponibilidad y subnets públicas, privadas 
 
 ### Desafío: estimación de costos
 
-Unos **734 USD/mes** para 30 M de requests de API y 500 GB de salida por mes. Aurora representa el 58%. Con un presupuesto 30% menor, el costo baja a unos 495 USD/mes con una instancia reservada para el writer, la réplica en `t4g.medium` y un solo NAT, a cambio de perder capacidad tras un failover y la salida redundante. Con el tráfico duplicado sube a unos 975 USD/mes (+33%), porque la mayor parte del costo es fija. Los números son una estimación propia hecha con la AWS Price List API; los parámetros para cargarlos en la calculadora están en [`costos.md`](prueba-1/costos.md#parámetros-para-la-calculadora).
+Unos **734 USD/mes** para 30 M de requests de API y 500 GB de salida por mes. Aurora representa el 58%. Con un presupuesto 30% menor, el costo baja a unos 495 USD/mes con una instancia reservada para el writer, la réplica en `t4g.medium` y un solo NAT, a cambio de perder capacidad tras un failover y la salida redundante. Con el tráfico duplicado sube a unos 975 USD/mes (+33%), porque la mayor parte del costo es fija. La [estimación en la calculadora de AWS](https://calculator.aws/#/estimate?id=be699a4633f18481754f24b61e9e881f22f611cf) da **733 USD/mes**, contra 734 de la estimación propia hecha con la AWS Price List API; las diferencias están en [`costos.md`](prueba-1/costos.md#contraste-con-la-calculadora).
 
 ## Prueba 2 — Deployment Django + React
 
@@ -466,7 +466,9 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
 
 - **Prompts:** pedí el diagrama editable con su imagen, la descripción y los costos a partir de mi propuesta (AWS, 2 AZ, S3 + CloudFront, ECS Fargate, Aurora + DynamoDB, NAT por AZ). Le pedí que cuestionara la propuesta y que cada precio tuviera fuente y fecha, marcado como estimación propia hasta cargarlo yo en la calculadora.
 - **Qué hizo la IA:** propuso los ajustes al diseño, que aprobé: CloudFront como única entrada que también enruta `/api/*`, gateway endpoints para S3 y DynamoDB, y servicios de soporte en el diagrama. También generó el `.drawio` y lo exportó, obtuvo los precios de la AWS Price List API, calculó el desglose y los escenarios, y redactó la descripción y los costos.
-- **Qué revisé y decidí yo:** aprobé el plan con la región `us-east-1`, el escenario de tráfico propuesto y la decisión de no sumar SQS sin un caso concreto.
+- **Qué revisé y decidí yo:**
+  - aprobé el plan con la región `us-east-1`, el escenario de tráfico propuesto y la decisión de no sumar SQS sin un caso concreto;
+  - cargué yo la estimación en la [calculadora de AWS](https://calculator.aws/#/estimate?id=be699a4633f18481754f24b61e9e881f22f611cf) con los parámetros de `costos.md`: 733 USD/mes, contra 734 de la estimación propia. El formulario de VPC exige un NAT regional, así que cargué 1 zonal + 1 regional, con el mismo costo.
 - **Conceptos aplicados:**
   - Defensa en capas por subnets: solo el ALB y el NAT son públicos.
   - Origen único detrás de una CDN, que evita CORS y concentra TLS y WAF.
@@ -475,7 +477,7 @@ El primer commit es el repositorio original sin cambios, así el diff muestra ex
   - Mitigación de fallas de dependencias externas: timeouts, reintentos con backoff y circuit breaker.
   - Costo fijo vs. variable: por qué duplicar el tráfico no duplica el costo.
   - Compromiso de capacidad (instancias reservadas) a cambio de flexibilidad.
-- **Correcciones:** ninguna por ahora.
+- **Correcciones:** al cargar la calculadora apareció una inconsistencia de la estimación propia. Los supuestos excluían la capa gratuita, pero el costo de DynamoDB daba por cubiertos los 10 GB de almacenamiento (+2,50 USD). También confirmó el precio del NAT en `us-east-1`, que estaba tomado de un ejemplo de `us-east-2`.
 
 ### Prueba 2
 
