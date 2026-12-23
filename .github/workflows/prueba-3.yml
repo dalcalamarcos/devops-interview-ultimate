@@ -1,0 +1,216 @@
+name: prueba-3 (nginx)
+
+# - push a main que toca prueba-3/ o este workflow: build y deploy a staging.
+# - push de un tag vX.Y.Z: promueve la imagen que pasó por staging (sin rebuild) y la despliega a production.
+# - workflow_dispatch: despliega (o vuelve a) una versión elegida en un ambiente: rollback manual.
+# GitHub no evalúa "paths" en push de tags, así que los tags siempre disparan el workflow.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - prueba-3/**
+      - .github/workflows/prueba-3.yml
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Ambiente
+        type: choice
+        options: [staging, production]
+        required: true
+      version:
+        description: "Versión: vX.Y.Z (production) o vX.Y.Z / sha-<12 caracteres> (staging)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: craftech-nginx
+
+# "shell: bash" explícito agrega pipefail: sin él, un fallo antes de "| jq" pasaría desapercibido.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # <src> es el último commit que cambió prueba-3/: identifica el contenido de la imagen,
+      # aunque el push que disparó el workflow solo haya tocado el workflow.
+      - id: meta
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}"
+          src=$(git log -1 --format=%H -- prueba-3/ | cut -c1-12)
+          echo "image=$repo:sha-$src" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Los tags sha-<src> son inmutables: si la imagen ya existe no se reconstruye ni se pisa.
+      - id: exists
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "La imagen $IMAGE ya existe: no se reconstruye."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.exists.outputs.exists == 'false'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - if: steps.exists.outputs.exists == 'false'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - if: steps.exists.outputs.exists == 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: prueba-3
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.image }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  promote:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.promote.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: promote
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::El tag $VERSION no es una versión vX.Y.Z."
+            exit 1
+          fi
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}"
+          src=$(git log -1 --format=%H -- prueba-3/ | cut -c1-12)
+          candidate="$repo:sha-$src"
+          if ! digest=$(docker buildx imagetools inspect "$candidate" --format '{{json .Manifest}}' 2>/dev/null | jq -r .digest); then
+            echo "::error::No existe $candidate. El commit tiene que haber pasado por main antes de crear el tag."
+            exit 1
+          fi
+          if ! docker buildx imagetools inspect "$repo:staging-ok-${digest#sha256:}" >/dev/null 2>&1; then
+            echo "::error::$candidate no pasó por staging. Esperá a que termine el deploy a staging y volvé a crear el tag."
+            exit 1
+          fi
+          # Promoción: mismo digest con otro tag. No hay rebuild.
+          docker buildx imagetools create -t "$repo:$VERSION" "$repo@$digest"
+          echo "image=$repo:$VERSION" >> "$GITHUB_OUTPUT"
+
+  select:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      image: ${{ steps.select.outputs.image }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: select
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$ENVIRONMENT" = production ]; then
+            pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          else
+            pattern='^(v[0-9]+\.[0-9]+\.[0-9]+|sha-[0-9a-f]{12})$'
+          fi
+          if ! [[ "$VERSION" =~ $pattern ]]; then
+            echo "::error::Versión inválida para $ENVIRONMENT: $VERSION"
+            exit 1
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}:$VERSION"
+          if ! docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
+            echo "::error::No existe la imagen $image."
+            exit 1
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: [build, promote, select]
+    # Corre si el job que aplicaba a este evento terminó bien (los otros quedan "skipped").
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref_type == 'tag' && 'production' || 'staging') }}
+    # Por defecto: una corrida en curso y como máximo una pendiente por ambiente; una nueva reemplaza a la pendiente.
+    concurrency:
+      group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref_type == 'tag' && 'production' || 'staging') }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref_type == 'tag' && 'production' || 'staging') }}
+      IMAGE: ${{ needs.build.outputs.image || needs.promote.outputs.image || needs.select.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # El runner es efímero: el estado de cada ambiente es el tag puntero en GHCR.
+      # Se levanta primero la versión vigente para que deploy.sh tenga a dónde volver si falla.
+      - name: Levantar la versión vigente del ambiente
+        run: |
+          repo="${IMAGE%:*}"
+          if digest=$(docker buildx imagetools inspect "$repo:$ENVIRONMENT" --format '{{json .Manifest}}' 2>/dev/null | jq -r .digest); then
+            prueba-3/deploy.sh "$ENVIRONMENT" "$repo@$digest"
+          else
+            echo "Primer deploy de $ENVIRONMENT: no hay versión anterior."
+          fi
+
+      - name: Desplegar
+        run: prueba-3/deploy.sh "$ENVIRONMENT" "$IMAGE"
+
+      - name: Actualizar punteros
+        run: |
+          repo="${IMAGE%:*}"
+          docker buildx imagetools create -t "$repo:$ENVIRONMENT" "$IMAGE"
+          if [ "$ENVIRONMENT" = staging ]; then
+            digest=$(docker buildx imagetools inspect "$IMAGE" --format '{{json .Manifest}}' | jq -r .digest)
+            docker buildx imagetools create -t "$repo:staging-ok-${digest#sha256:}" "$IMAGE"
+          fi
