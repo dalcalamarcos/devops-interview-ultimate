@@ -35,15 +35,19 @@ _Pendiente._
 
 ### Entregables
 
-_Pendiente._
+- Diagrama: [`arquitectura.png`](prueba-1/arquitectura.png) (editable en [`arquitectura.drawio`](prueba-1/arquitectura.drawio), con draw.io).
+- Descripción, decisiones y cumplimiento de cada requisito: [`descripcion.md`](prueba-1/descripcion.md).
+- Estimación de costos y trade-offs: [`costos.md`](prueba-1/costos.md).
+
+![Diagrama de red](prueba-1/arquitectura.png)
 
 ### Resumen de la arquitectura
 
-_Pendiente._
+AWS en `us-east-1`, con 2 zonas de disponibilidad y subnets públicas, privadas de aplicación y privadas de datos. CloudFront es la única entrada: sirve el frontend React desde S3 y enruta `/api/*` a un ALB, con WAF delante y Route 53 para el DNS. El backend corre en ECS Fargate con autoscaling entre 2 y 8 tasks. Los datos van en Aurora PostgreSQL (writer más una réplica en la otra AZ) y en DynamoDB on-demand, a la que se accede por un gateway endpoint. Los dos microservicios externos se consumen por un NAT Gateway en cada AZ, con timeouts, reintentos y circuit breaker.
 
 ### Desafío: estimación de costos
 
-_Pendiente._
+Unos **734 USD/mes** para 30 M de requests de API y 500 GB de salida por mes. Aurora representa el 58%. Con un presupuesto 30% menor, el costo baja a unos 495 USD/mes con una instancia reservada para el writer, la réplica en `t4g.medium` y un solo NAT, a cambio de perder capacidad tras un failover y la salida redundante. Con el tráfico duplicado sube a unos 975 USD/mes (+33%), porque la mayor parte del costo es fija. Los números son una estimación propia hecha con la AWS Price List API; los parámetros para cargarlos en la calculadora están en [`costos.md`](prueba-1/costos.md#parámetros-para-la-calculadora).
 
 ## Prueba 2 — Deployment Django + React
 
@@ -93,15 +97,38 @@ _Pendiente._
 
 ### Herramientas, MCPs y skills
 
-_Pendiente._
+- **Claude (chat):** para analizar la consigna y elaborar el prompt inicial de trabajo.
+- **Claude Code:** para el desarrollo, solo con sus herramientas nativas (lectura y edición de archivos, terminal, búsqueda web).
+- **MCPs y skills:** ninguno, porque trabajé desde un equipo que no es el habitual. De haberlos usado, habrían sido estos:
+  - **AWS Documentation MCP:** consultar la documentación oficial al elegir y justificar servicios (prueba 1).
+  - **AWS Pricing MCP:** obtener precios actualizados para la estimación de costos (prueba 1).
+  - **Context7:** documentación al día de las librerías y herramientas usadas (pruebas 2 y 3).
+  - **GitHub MCP:** revisar ejecuciones y logs del pipeline sin salir del editor (prueba 3).
 
 ### Cómo planteé el trabajo
 
-_Pendiente._
+Con Claude armé un prompt inicial con estos elementos:
+- fases en orden (preparación, una por prueba y cierre);
+- un plan que apruebo antes de escribir cualquier archivo, verificación con resultados reales y commits solo con mi OK;
+- límites explícitos: no usar mis cuentas laborales, no hacer push, ningún secreto en el repo;
+- una propuesta técnica de partida para cada prueba, que la IA debía cuestionar.
+
+El primer commit es el repositorio original sin cambios, así el diff muestra exactamente qué se hizo.
 
 ### Prueba 1
 
-_Pendiente._
+- **Prompts:** pedí el diagrama editable con su imagen, la descripción y los costos a partir de mi propuesta (AWS, 2 AZ, S3 + CloudFront, ECS Fargate, Aurora + DynamoDB, NAT por AZ). Le pedí que cuestionara la propuesta y que cada precio tuviera fuente y fecha, marcado como estimación propia hasta cargarlo yo en la calculadora.
+- **Qué hizo la IA:** propuso los ajustes al diseño, que aprobé: CloudFront como única entrada que también enruta `/api/*`, gateway endpoints para S3 y DynamoDB, y servicios de soporte en el diagrama. También generó el `.drawio` y lo exportó, obtuvo los precios de la AWS Price List API, calculó el desglose y los escenarios, y redactó la descripción y los costos.
+- **Qué revisé y decidí yo:** aprobé el plan con la región `us-east-1`, el escenario de tráfico propuesto y la decisión de no sumar SQS sin un caso concreto.
+- **Conceptos aplicados:**
+  - Defensa en capas por subnets: solo el ALB y el NAT son públicos.
+  - Origen único detrás de una CDN, que evita CORS y concentra TLS y WAF.
+  - Cómputo sin estado con escalado horizontal.
+  - Separación entre réplica y failover.
+  - Mitigación de fallas de dependencias externas: timeouts, reintentos con backoff y circuit breaker.
+  - Costo fijo vs. variable: por qué duplicar el tráfico no duplica el costo.
+  - Compromiso de capacidad (instancias reservadas) a cambio de flexibilidad.
+- **Correcciones:** ninguna por ahora.
 
 ### Prueba 2
 
